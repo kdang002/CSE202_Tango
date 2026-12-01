@@ -14,13 +14,13 @@ This section gives an **exact** algorithm for that formulation, built in four la
 1. chronological **backtracking** (baseline);
 2. an **MRV heuristic** for variable order;
 3. **pruning** via unit propagation (forced moves);
-4. **memoization** of failed partial boards (insurance).
+4. **memoization** of failed partial boards (which §5 proves never fires for this search).
 
 Each layer preserves correctness with respect to the Formulation’s output constraints. Later layers only reduce work under the secondary metrics (especially backtracks and assignments).
 
 **Also useful for a complete writeup (beyond this algorithm):** a short NP-completeness / difficulty remark for related puzzles, space as well as time, and Solstice experiments that report the Formulation’s secondary metrics (nodes ≈ search calls; guesses ≈ backtracking branch points; forced placements ≈ constraint-driven assignments).
 
-**Memoization note.** On Solstice instances with \(n \le 12\), pruning often finishes so thoroughly that the memo table rarely hits, and “full stack” matches “prune only” in node count. Memoization remains a correct insurance policy when different guess sequences reach the same failing partial board. Prefer that structural claim over unverified microsecond comparisons for \(n > 12\), unless you include a dedicated experiment.
+**Memoization note.** Lemma 5.4 shows that this search never starts two calls from the same board, so a table of failed boards can never produce a genuine hit, at any board size. This explains the measured result: zero memo hits in every run, and identical node counts for “full stack” and “prune only.” We keep the layer to report that finding; it costs \(O(1)\) per search call and never changes the answer.
 
 ---
 
@@ -103,11 +103,13 @@ After every assignment, recompute domains of empty cells that can be affected (s
 
 Forced writes are consequences of the Formulation constraints, so they cannot exclude the unique solution. Early failure on an empty domain cuts a dead branch without further guesses, reducing backtracks and constraint checks.
 
+Forced writes are only valid *under the guesses that caused them*. So every write (guessed or forced) is recorded on a list \(T\) (the **trail**), and when a branch fails, the search erases every cell written since that branch began, not only the guessed cell. This returns the board exactly to its state before the guess.
+
 ### 2.4 Memoization: failed partial boards
 
-When a partial board is proved unsatisfiable, store a fingerprint of the current filled pattern in a set \(F\). If search later reaches a board with the same fingerprint, fail immediately.
+When a partial board is proved unsatisfiable, store a fingerprint (Zobrist hash) of it in a set \(F\). If search later starts from a board with the same fingerprint, fail immediately.
 
-This is insurance against re-entering the same failing partial assignment via a different guess order. It targets the Formulation’s secondary costs (backtracks / repeated constraint checking). On many small/medium unique instances, propagation already leaves few free guesses, so \(F\) may stay cold; the mechanism remains correct when collisions of failing states appear.
+The idea is to avoid re-exploring a failing board reached by a different route. However, Lemma 5.4 shows that in this search **no board is ever reached twice**: two search calls either differ in how many cells are filled, or descend from opposite values of the same guessed cell. A table of failed boards therefore cannot fire here. Memoization would only help in a search that can reach one board by several routes (for example, one that branches on *which cell* to fill rather than *which value* to write). We report it as a measured, explained zero.
 
 ---
 
@@ -118,7 +120,7 @@ This is insurance against re-entering the same failing partial assignment via a 
 | \(g[i][j]\in\{0,1,2\}\) | Cell value; \(0=\bot\) empty, \(1\) sun, \(2\) moon |
 | \(E,X\subseteq A\), \(E\cap X=\emptyset\) | Edge constraints on adjacent cells |
 | Unique solvable input | Exact search returns that sole completion |
-| Mutate \(g\) | In-place assign / undo on empty cells only |
+| Mutate \(g\) | In-place writes to empty cells, recorded on the trail \(T\) so they can be undone |
 | Secondary metrics | Nodes, guesses (backtracks), forced assignments, constraint checks |
 
 Write \(N = n^2\). For an empty cell \(u\), let \(D(u)\subseteq\{1,2\}\) be the set of values still **locally legal** under the Formulation constraints given the current partial \(g\).
@@ -134,14 +136,24 @@ algorithm SolveTango(g, E, X; flags MRV, PROP, MEMO):
   // Input as in the Formulation; E ∩ X = ∅; unique solution promised
   for each cell u with g[u] ≠ 0 do
       if g[u] is not locally legal then return UNSAT   // broken givens
-  F ← ∅
+  T ← empty list        // trail: every cell the search writes, in order
+  F ← ∅                 // fingerprints of boards proved unsolvable
   return Search()
 
+procedure Write(u, v):  // the only way the search changes g
+  g[u] ← v
+  append u to T
+
+procedure Undo(m):      // erase every write made after the trail had length m
+  while |T| > m do
+      u ← remove last element of T
+      g[u] ← 0
+
 procedure Search():
-  if MEMO and hash(g) ∈ F then return FAIL
-  if PROP and not Propagate() then
-      if MEMO then F ← F ∪ {hash(g)}
-      return FAIL
+  m ← |T|                                 // remember the board on entry
+  h ← hash(g)
+  if MEMO and h ∈ F then return FAIL
+  if PROP and not Propagate() then return Fail(m, h)
 
   if no cell of g is 0 then
       return SUCCESS          // complete board; constraints already enforced
@@ -151,16 +163,19 @@ procedure Search():
   else
       u ← first empty cell in row-major order
 
-  if D(u) = ∅ then
-      if MEMO then F ← F ∪ {hash(g)}
-      return FAIL
+  if D(u) = ∅ then return Fail(m, h)
 
   for each v ∈ D(u) do                    // try 1 then 2
-      g[u] ← v                            // mutate empty cell only
+      m' ← |T|
+      Write(u, v)                         // guess
       if Search() = SUCCESS then return SUCCESS
-      g[u] ← 0                            // undo
+      Undo(m')                            // erase the guess AND every forced
+                                          // write made under it
+  return Fail(m, h)
 
-  if MEMO then F ← F ∪ {hash(g)}
+procedure Fail(m, h):
+  Undo(m)                                 // also erase this call's own forced writes
+  if MEMO then F ← F ∪ {h}
   return FAIL
 
 procedure Propagate():
@@ -171,10 +186,14 @@ procedure Propagate():
       compute D(u) from local Formulation constraints
       if D(u) = ∅ then return false
       if D(u) = {v} then
-          g[u] ← v                        // forced assignment
+          Write(u, v)                     // forced assignment, recorded on T
           enqueue empty cells of u's row and column into Q
   return true
 ```
+
+**Why the trail matters.** Suppose the search guesses \(1\) at cell \(u\), propagation then forces \(2\) at cell \(w\), and the branch fails. If only \(u\) were reset, the search would try \(2\) at \(u\) while \(w\) still held the \(2\) forced by the abandoned guess. If the true solution has \(1\) at \(w\), the search could never find it. `Undo(m')` prevents this by erasing \(w\) along with \(u\).
+
+**Fingerprint.** \(\mathrm{hash}(g)\) is a Zobrist hash: the XOR of one fixed random 53-bit key per (cell, value) pair. `Write` and `Undo` update it with one XOR each, so it costs \(O(1)\). The keys must come from a nonlinear random generator; XOR-shift keys are linearly dependent, and XOR-ing them collides far more often than independent random keys would.
 
 **Local legality** of writing value \(v\in\{1,2\}\) at cell \(u\) (used to build \(D(u)\)) fails when any Formulation constraint is already broken by that write:
 
@@ -196,7 +215,11 @@ Relative to the Formulation: soundness means a SUCCESS board meets every output 
 
 **I2 (local necessity).** Every write of a value \(v\) at an empty cell occurs only when \(v\) is locally legal under the Formulation constraints on the current partial board.
 
-**I3 (failed-set soundness).** If \(\mathrm{hash}(g)\in F\), the current partial board has no completion satisfying the Formulation (idealizing hash identity of boards; see §5.5).
+**I3 (failed-set soundness).** A fingerprint enters \(F\) only through `Fail`, i.e. only after the board it describes has been shown to have no completion satisfying the Formulation.
+
+**I4 (restoration).** Whenever a call to Search returns FAIL, \(g\) is exactly the board it had when that call began.
+
+*Proof of I4.* Every change to \(g\) goes through `Write`, which appends the cell to \(T\). Cells written before the call sit at trail positions below \(m\); cells written during the call, including by recursive calls and by Propagate, sit at positions \(\ge m\). `Fail` runs `Undo(m)`, which resets exactly those later cells to \(0\). Since `Write` only targets empty cells, resetting them to \(0\) restores their values on entry. Givens are never on the trail, so they are untouched. \(\square\)
 
 ### 5.2 Lemma (local checks enforce the Formulation constraints)
 
@@ -210,21 +233,43 @@ If Propagate writes a forced \(v\) at \(u\), every valid Formulation completion 
 
 *Proof.* A forced write occurs only when \(D(u)=\{v\}\), so the other symbol in \(\{1,2\}\) is already locally illegal. Any completion must assign a locally legal value at \(u\), hence \(v\). An empty domain means no legal value remains, so the partial board is unsatisfiable under the Formulation. \(\square\)
 
-### 5.4 Theorem (soundness)
+### 5.4 Lemma (no board is visited twice, so the memo never fires)
+
+Any two distinct calls to Search begin from distinct boards. Hence, apart from hash collisions, the test \(h\in F\) is never true.
+
+*Proof.* Take two distinct calls \(P\) and \(Q\).
+
+- If \(P\) is an ancestor of \(Q\) in the recursion, \(Q\) starts after at least one more `Write` (the guess leading toward \(Q\)) that has not been undone, so \(Q\)’s board has strictly more filled cells.
+- Otherwise, let \(R\) be their deepest common ancestor. \(P\) and \(Q\) descend from different guesses made by \(R\) at the same cell \(u\): one with \(g[u]=1\), the other with \(g[u]=2\). Inside each branch \(u\) stays filled (it is erased only when that branch has failed and returned), so the two boards differ at \(u\).
+
+So every call starts from a board no earlier call started from. A fingerprint enters \(F\) only for a board some earlier call started from, so a later call can match it only through a hash collision. \(\square\)
+
+*Measured.* Across 600 Solstice solves (\(n=4\) to \(12\), 40 puzzles per size, three configurations with memo on, about \(2.6\times 10^6\) search calls), the memo hit count was exactly \(0\).
+
+### 5.5 Theorem (soundness)
 
 If Search returns SUCCESS, the mutated \(g\) is a feasible Formulation output: complete, consistent with givens (I1), and satisfying all listed output constraints (Lemma 5.2).
 
-### 5.5 Theorem (completeness on uniquely solvable inputs)
+### 5.6 Theorem (completeness on uniquely solvable inputs)
 
-With \(\mathrm{MEMO}=\mathsf{false}\), if the Formulation’s promise holds (exactly one solution), Search returns that solution.
+If the Formulation’s promise holds (exactly one solution \(\sigma\)), SolveTango returns \(\sigma\), with any combination of MRV, PROP and MEMO (ignoring hash collisions).
 
-*Proof sketch.* Binary-domain backtracking explores all partial assignments consistent with local legality. Propagation only adds assignments present in every solution (Lemma 5.3) or fails only on unsatisfiable nodes. MRV only reorders empty cells. Along the unique solution \(\sigma\), whenever a free cell is chosen, trying \(\sigma\)’s value extends a solution-consistent partial board; forced cells already match \(\sigma\). Thus \(\sigma\) is found. \(\square\)
+*Proof.* Call a board **\(\sigma\)-consistent** if every filled cell agrees with \(\sigma\). We show by induction on the number of empty cells that **a call to Search on a \(\sigma\)-consistent board returns SUCCESS with \(g=\sigma\).**
 
-With \(\mathrm{MEMO}=\mathsf{true}\), completeness is preserved if boards enter \(F\) only after all extensions fail (so they are truly unsatisfiable) and distinct boards do not collide in the hash. Zobrist hashing makes collisions negligible at the board sizes we use.
+1. *Memo check.* By Lemma 5.4, \(h\notin F\), so the call continues.
+2. *Propagation.* The board extends to \(\sigma\), so it is satisfiable, and by Lemma 5.3 Propagate cannot return false; every forced write agrees with \(\sigma\). The board stays \(\sigma\)-consistent.
+3. *Full board.* If no cell is empty, the board equals \(\sigma\) and the call returns SUCCESS.
+4. *Branching.* Otherwise the call picks an empty cell \(u\) (MRV only changes *which* cell). Writing \(\sigma(u)\) gives a sub-board of \(\sigma\), which breaks no rule because \(\sigma\) breaks none, so \(\sigma(u)\in D(u)\).
+5. *A value tried before \(\sigma(u)\).* If its recursive call returns SUCCESS, the board is valid by Theorem 5.5, so by uniqueness it is \(\sigma\). If it returns FAIL, I4 says the recursive call restored its starting board, and `Undo(m')` then erases the guess itself. So \(g\) is again exactly the \(\sigma\)-consistent board from before the guess, **with no leftover forced writes**.
+6. *The value \(\sigma(u)\).* `Write(u, σ(u))` produces a \(\sigma\)-consistent board with one fewer empty cell, so by induction the recursive call returns SUCCESS with \(g=\sigma\).
 
-### 5.6 Corollary
+The initial board contains only givens, which agree with \(\sigma\), so it is \(\sigma\)-consistent and the top-level call returns \(\sigma\). \(\square\)
 
-MRV, pruning, and memoization are **correctness-neutral accelerators** for the Formulation’s CSP: they may reduce secondary costs (backtracks, assignments, repeated checks) but do not change the completed board returned on a uniquely solvable input.
+Step 5 is where the trail is essential: without erasing forced writes, the board after a failed guess could disagree with \(\sigma\), and the induction would break.
+
+### 5.7 Corollary
+
+MRV and pruning are **correctness-neutral accelerators**: they reduce secondary costs (backtracks, assignments, checks) but do not change the board returned on a uniquely solvable input. Memoization is also correctness-neutral, and by Lemma 5.4 it never removes a search call, so it adds only \(O(1)\) overhead per call.
 
 ---
 
@@ -265,7 +310,7 @@ This matches the expectation for exact CSP solving on an \(n\times n\) grid.
 
 ### 6.5 Pruning, MRV, and memo (effect on secondary metrics)
 
-Propagation can assign many cells without branching, so the number of **guesses** \(k\) (backtracking branch points) often satisfies \(k \ll N\), and explored decision nodes scale closer to \(O(2^{k})\) than \(O(2^{N})\). MRV tends to reduce explored dead ends. Memoization adds \(O(1)\) hash update/lookup per assign/undo and up to \(O(|F|)\) memory; it never increases the set of solutions and can only cut repeated failed subtrees—directly targeting the Formulation’s secondary measures (backtracks and repeated constraint checks).
+Propagation can assign many cells without branching, so the number of **guesses** \(k\) (backtracking branch points) often satisfies \(k \ll N\), and explored decision nodes scale closer to \(O(2^{k})\) than \(O(2^{N})\). MRV tends to reduce explored dead ends. The trail adds \(O(1)\) per write and \(O(N)\) memory, and undoing a branch costs time proportional to the writes it made, which were already paid for. Memoization adds \(O(1)\) per write, undo and lookup, plus one stored fingerprint per failed call (\(O(\text{failed calls})\) memory). By Lemma 5.4 it never removes a call, so the node count with and without memo is identical.
 
 ### 6.6 Empirical secondary metrics (Solstice)
 
@@ -277,7 +322,7 @@ On randomly generated uniquely solvable boards (matching the Formulation’s uni
 | \(8\) | \(\sim 8\) | \(\sim 68\) | \(\sim 3\cdot 10^3\) |
 | \(12\) | \(\sim 26\) | \(\sim 3\cdot 10^2\) | \(\sim 1.3\cdot 10^4\) |
 
-**Reading against the Formulation:** pruning dominates reductions in backtracks/assignments; MRV helps when pruning is off; memo seldom fires in this regime. Prefer **node / guess counts** over raw microseconds as the fair secondary cost signal.
+**Reading against the Formulation:** pruning dominates reductions in backtracks/assignments; MRV helps when pruning is off. The Full and Prune columns are identical because the memo hit count is exactly \(0\) in every run, as Lemma 5.4 predicts. Prefer **node / guess counts** over raw microseconds as the fair secondary cost signal.
 
 ---
 

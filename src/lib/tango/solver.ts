@@ -8,6 +8,7 @@ import type {
   SolverOptions,
   StepKind,
 } from "./types";
+import { mulberry32 } from "./rng";
 
 export const EMPTY = 0 as const;
 export const SUN = 1 as const;
@@ -85,13 +86,10 @@ class Board {
     }
 
     // Fixed-seed Zobrist keys keep memo behaviour deterministic across runs.
-    let s = 0x9e3779b9;
-    const next = () => {
-      s ^= s << 13;
-      s ^= s >>> 17;
-      s ^= s << 5;
-      return s >>> 0;
-    };
+    // The generator must be nonlinear: XOR-shift keys are linearly dependent,
+    // so XOR-ing them collides far more often than random 53-bit keys would.
+    const random = mulberry32(0x9e3779b9);
+    const next = () => Math.floor(random() * 4294967296);
     this.zLo = new Uint32Array(this.cells * 3);
     this.zHi = new Uint32Array(this.cells * 3);
     for (let i = 0; i < this.zLo.length; i++) {
