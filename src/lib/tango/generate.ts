@@ -3,7 +3,8 @@ import { EMPTY, MOON, SUN, emptyBoard, isValidSize, solvePuzzle } from "./solver
 import type { CellValue, EdgeConstraint, Puzzle } from "./types";
 
 export const MIN_SIZE = 4;
-export const MAX_SIZE = 12;
+export const MAX_SIZE = 20;
+/** Interactive Puzzle-tab presets stay in the fast range; Scaling can go to MAX_SIZE. */
 export const SIZE_OPTIONS = [4, 6, 8, 10, 12];
 
 export type GenerateOptions = {

@@ -1,0 +1,529 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{enumitem}
+
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{corollary}{Corollary}
+
+\newcommand{\proc}[1]{\textnormal{\textsc{#1}}}
+
+\title{Algorithmic Solutions: Solving Tango by Backtracking Search}
+\author{
+Vy Dang - A18531908 \\
+Brian Yee - 200227583\\
+Jesse Huang - 200193549 \\
+Quang Pham - 200479131\\
+}
+\date{November 30, 2026}
+
+\begin{document}
+\maketitle
+
+Our formulation treats Tango as a constraint satisfaction problem on an
+$n \times n$ board with $n$ even. We are given a partially filled grid $g$ and
+must complete it without changing the pre-filled cells, so that every row and
+column holds equally many suns and moons, no three consecutive cells in a line
+hold the same symbol, and every border sign is respected. The signs are given
+as two disjoint sets of adjacent pairs, $E$ for cells that must be equal and
+$X$ for cells that must differ. The input is promised to have exactly one
+solution. There is no objective function, so we compare algorithms by
+secondary measures such as time, space, the number of backtracks, the number
+of cell assignments, and the number of constraint checks.
+
+This section describes an exact algorithm for that problem. It is ordinary
+backtracking with three additions layered on top. The first is a
+most-constrained-variable (MRV) rule for choosing which cell to fill next. The
+second is unit propagation, which fills any cell that has only one legal
+value. The third is a table of partial boards that are already known to fail.
+None of the three changes which board is returned. They only affect the
+amount of work.
+
+We expect propagation to do most of the work on typical puzzles. Memoization
+is different. Lemma~\ref{lem:distinct} shows that this search never starts two
+calls from the same board, so a table of failed boards can never produce a
+genuine hit, at any board size, and the full algorithm visits exactly the same
+nodes as the version without it. We keep it in the description because it was
+part of our design, and because the reason it cannot help shows what a useful
+fingerprint would have to look like. It costs $O(1)$ per search call and never
+changes the answer. In the experiments we compare the configurations by the
+number of search nodes, which does not depend on the machine.
+
+\section{The problem}
+
+Let $n \ge 2$ be even and let the cells of the board be
+\[
+  D = \{1,\ldots,n\} \times \{1,\ldots,n\}.
+\]
+As in the formulation, the value $1$ is a sun, $2$ is a moon, and $0$ means
+that a cell is empty. The borders on which a sign can be placed are the pairs
+of side-adjacent cells,
+\[
+  A = \bigl\{\{(i,j),(i,j+1)\} : 1 \le i \le n,\ 1 \le j < n\bigr\}
+      \cup
+      \bigl\{\{(i,j),(i+1,j)\} : 1 \le i < n,\ 1 \le j \le n\bigr\}.
+\]
+
+The input is a pre-filled board $g \in \{0,1,2\}^{n \times n}$ together with
+two disjoint sets $E, X \subseteq A$, where $E$ holds the pairs joined by an
+``$=$'' sign and $X$ the pairs joined by a ``$\times$'' sign. The triple
+$(g,E,X)$ is guaranteed to have exactly one solution.
+
+The output is the same array $g$, modified in place so that every entry is
+$1$ or $2$, the nonzero entries of the input are unchanged, and the following
+hold.
+\begin{enumerate}
+  \item No three consecutive cells in a row or column are equal. Three equal
+        cells sum to $3$ or $6$ and any mixed triple sums to $4$ or $5$, so
+        the condition for rows is
+        \[
+          \sum_{k=0}^{2} g[r][c+k] \in \{4,5\}
+          \qquad (1 \le r \le n,\ 1 \le c \le n-2),
+        \]
+        and the condition for columns is the same with the roles of the two
+        indices exchanged.
+  \item Every row and column is balanced. For every row $r$ and column $c$,
+        \[
+          \sum_{c'=1}^{n} \bigl(g[r][c']-1\bigr) = \frac{n}{2},
+          \qquad
+          \sum_{r'=1}^{n} \bigl(g[r'][c]-1\bigr) = \frac{n}{2},
+        \]
+        which says that each line contains exactly $n/2$ ones and $n/2$ twos.
+  \item The signs are respected. If $\{p,q\} \in E$ then $g[p] = g[q]$, and if
+        $\{p,q\} \in X$ then $g[p] \ne g[q]$.
+\end{enumerate}
+
+\section{Description of the algorithm}
+
+\subsection{Backtracking}
+
+The baseline visits the empty cells of $g$ in a fixed order, which we take to
+be row by row. At each empty cell it tries the value $1$ and then the value
+$2$. After writing a value it tests the constraints that involve that cell,
+namely the balance of its row and column, the three-cell windows that contain
+it, and any pair in $E \cup X$ that it belongs to. If a test fails the write
+is undone and the other value is tried. If both values fail the search returns
+to the previous cell. When no empty cell remains, the board is returned.
+
+Every complete assignment is considered in principle, and illegal partial
+boards are rejected as soon as a violated constraint is detected.
+
+\subsection{Choosing the most constrained cell}
+
+In place of a fixed order, the MRV rule always fills an empty cell whose set
+of legal values is smallest. Ties are broken in favor of the cell that appears
+in the most pairs of $E \cup X$.
+
+This changes only the order in which the search tree is explored. The solution
+is unique by assumption, so the same board is returned, but we expect fewer
+backtracks and assignments to be needed to reach it.
+
+\subsection{Propagation of forced moves}
+
+After every assignment we recompute the legal values of the empty cells in the
+same row and column, since those are the only cells whose options can have
+changed. Three things can happen for such a cell $u$. If no value is legal,
+the current partial board cannot be completed, and the search fails at this
+node and backtracks. If exactly one value $v$ is legal, we write $v$ into $u$
+immediately. We call this a forced move, and it may in turn force other cells.
+If both values are legal, the cell is left alone until the search has to guess.
+
+A forced move follows from the constraints, so it cannot rule out the
+solution. Failing on a cell with no legal value cuts off a dead branch before
+any further guesses are made in it.
+
+A forced move is only valid under the guesses that caused it. Every write,
+whether guessed or forced, is therefore recorded on a list $T$ that we call
+the trail. When a branch fails, the search erases every cell written since
+that branch began, and not only the guessed cell. This returns the board to
+exactly its state before the guess.
+
+\subsection{Memoization of failed boards}\label{sec:memo}
+
+When a partial board has been shown to have no completion, we store a
+fingerprint of it in a set $F$. If the search later starts from a board with
+the same fingerprint, it fails immediately.
+
+The idea is to avoid exploring a failing board again when it is reached by a
+different route. Lemma~\ref{lem:distinct} shows that in this search no board
+is ever reached twice. Two search calls either differ in how many cells are
+filled, or descend from opposite values of the same guessed cell. A table of
+failed boards therefore cannot fire here. We keep this configuration in the
+experiments as a check on the argument, since the number of hits it records
+should be zero.
+
+Memoization would only help in a search that can reach one board by several
+routes. One example is a search that branches on which cell to fill instead of
+on which value to write. Another is a fingerprint that forgets part of the
+board, such as one that keeps only the most recent rows and the symbol counts
+of each column. Such a fingerprint could repeat, but it would require filling
+the cells in a fixed row-by-row order.
+
+\section{Notation}
+
+We write $g[u]$ for the value of cell $u$. Let $N = n^2$ be the number of
+cells, and let $\deg(u)$ be the number of pairs in $E \cup X$ that contain
+$u$. For an empty cell $u$, let $D(u) \subseteq \{1,2\}$ be the set of values
+that are locally legal at $u$ given the current partial board.
+
+Writing $v$ at $u$ is locally legal unless it breaks a constraint outright,
+which happens in three ways.
+\begin{enumerate}[label=(\alph*)]
+  \item The row or the column of $u$ would contain more than $n/2$ copies of
+        $v$.
+  \item Some three consecutive cells that include $u$ would all hold $v$, so
+        that their values sum to $3$ or $6$.
+  \item A pair in $E$ joins $u$ to a filled neighbor with a different value,
+        or a pair in $X$ joins $u$ to a filled neighbor with the same value.
+\end{enumerate}
+With a running count of each symbol in every row and column, and an adjacency
+list for $E \cup X$, each of these tests takes constant time.
+
+The fingerprint $\mathrm{hash}(g)$ is a Zobrist hash, the exclusive-or of one
+fixed random 53-bit key for each filled cell and its value. A write or an undo
+updates it with a single exclusive-or. The keys have to come from a generator
+whose outputs are not linearly related to one another, since otherwise
+different boards share a fingerprint far more often than chance would allow.
+
+\section{Pseudocode}
+
+Algorithm~\ref{alg:search} gives the search and
+Algorithm~\ref{alg:helpers} gives the procedures it uses. The flags
+\proc{mrv}, \proc{prop} and \proc{memo} switch the three additions on and
+off, which gives the four configurations we compare. A call of \proc{Search}
+returns either \proc{Success} or \proc{Failure}.
+
+\begin{algorithm}[tp]
+\caption{Backtracking search for Tango}
+\label{alg:search}
+\begin{algorithmic}[1]
+\Procedure{SolveTango}{$g, E, X$}
+  \ForAll{cells $u$ with $g[u] \neq 0$}
+    \If{$g[u]$ is not locally legal}
+      \State \Return \proc{Unsat} \Comment{the given cells already conflict}
+    \EndIf
+  \EndFor
+  \State $T \gets$ empty list \Comment{the trail of cells written, in order}
+  \State $F \gets \emptyset$ \Comment{fingerprints of boards with no completion}
+  \State \Return \Call{Search}{}
+\EndProcedure
+\Statex
+\Procedure{Search}{}
+  \State $m \gets |T|$ and $h \gets \mathrm{hash}(g)$ \Comment{the board on entry}
+  \If{\proc{memo} and $h \in F$}
+    \State \Return \proc{Failure}
+  \EndIf
+  \If{\proc{prop} and not \Call{Propagate}{}}
+    \State \Return \Call{Fail}{$m, h$}
+  \EndIf
+  \If{no cell of $g$ is $0$}
+    \State \Return \proc{Success} \Comment{every constraint was checked on the way}
+  \EndIf
+  \If{\proc{mrv}}
+    \State $u \gets$ an empty cell minimizing $|D(u)|$, ties broken by largest $\deg(u)$
+  \Else
+    \State $u \gets$ the first empty cell in row-major order
+  \EndIf
+  \If{$D(u) = \emptyset$}
+    \State \Return \Call{Fail}{$m, h$}
+  \EndIf
+  \ForAll{$v \in D(u)$, trying $1$ before $2$}
+    \State $m' \gets |T|$
+    \State \Call{Write}{$u, v$} \Comment{a guess}
+    \If{\Call{Search}{} $=$ \proc{Success}}
+      \State \Return \proc{Success}
+    \EndIf
+    \State \Call{Undo}{$m'$} \Comment{erase the guess and all it forced}
+  \EndFor
+  \State \Return \Call{Fail}{$m, h$}
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[tp]
+\caption{Writing, undoing, failing, and propagating}
+\label{alg:helpers}
+\begin{algorithmic}[1]
+\Procedure{Write}{$u, v$} \Comment{the only way the search changes $g$}
+  \State $g[u] \gets v$
+  \State append $u$ to $T$
+\EndProcedure
+\Statex
+\Procedure{Undo}{$m$} \Comment{erase every write made after $T$ had length $m$}
+  \While{$|T| > m$}
+    \State remove the last element $u$ of $T$
+    \State $g[u] \gets 0$
+  \EndWhile
+\EndProcedure
+\Statex
+\Procedure{Fail}{$m, h$}
+  \State \Call{Undo}{$m$} \Comment{also erases this call's own forced writes}
+  \If{\proc{memo}} $F \gets F \cup \{h\}$ \EndIf
+  \State \Return \proc{Failure}
+\EndProcedure
+\Statex
+\Procedure{Propagate}{}
+  \State $Q \gets$ the empty cells in the rows and columns touched by recent
+         writes (on the first call, every empty cell)
+  \While{$Q \neq \emptyset$}
+    \State remove a cell $u$ from $Q$
+    \If{$g[u] \neq 0$}
+      \State \textbf{continue}
+    \EndIf
+    \State compute $D(u)$ from the local legality tests
+    \If{$D(u) = \emptyset$}
+      \State \Return false
+    \EndIf
+    \If{$D(u) = \{v\}$}
+      \State \Call{Write}{$u, v$} \Comment{forced move}
+      \State add the empty cells in the row and column of $u$ to $Q$
+    \EndIf
+  \EndWhile
+  \State \Return true
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+To see why the trail is needed, suppose the search guesses $1$ at a cell $u$,
+propagation then forces $2$ at a cell $w$, and the branch fails. If only $u$
+were reset, the search would go on to try $2$ at $u$ while $w$ still held the
+$2$ forced by the abandoned guess. If the solution has $1$ at $w$, the search
+could never find it. The call \proc{Undo}$(m')$ prevents this by erasing $w$
+along with $u$.
+
+\section{Correctness}
+
+We prove two things. Soundness says that a board returned with
+\proc{Success} satisfies every output constraint and leaves the given cells
+unchanged. Completeness says that on an input with exactly one solution, the
+search finds it, assuming it is not stopped early by a node or time limit.
+
+In outline, the argument goes as follows. The solver never writes a symbol
+into a cell unless that symbol breaks no rule at that moment, and it never
+touches the given cells, so a board that it manages to fill completely is a
+valid solution. For completeness, follow the solver from any board that agrees
+with the solution so far. Forced moves agree with the solution, because the
+other symbol is illegal. At a guess, one of the two symbols is the solution's.
+If the solver tries the other one first, that branch must fail, since there is
+no second solution, and the board is restored exactly. The solver then tries
+the right symbol and is one cell closer. Repeating this, it reaches the
+solution. The rest of this section makes these steps precise.
+
+\subsection{Invariants}
+
+\begin{enumerate}[label=(I\arabic*)]
+  \item \label{inv:givens} The nonzero entries of the input are never written
+        by \proc{Search} or \proc{Propagate}.
+  \item \label{inv:legal} A value $v$ is written into an empty cell only when
+        $v$ is locally legal on the current partial board.
+  \item \label{inv:failed} A fingerprint enters $F$ only through \proc{Fail},
+        that is, only after the board it describes has been shown to have no
+        valid completion.
+  \item \label{inv:restore} Whenever a call of \proc{Search} returns
+        \proc{Failure}, $g$ is exactly the board it was when that call began.
+\end{enumerate}
+
+\begin{proof}[Proof of \ref{inv:restore}]
+Every change to $g$ goes through \proc{Write}, which appends the cell to
+$T$. Cells written before the call sit at trail positions below $m$. Cells
+written during the call, including those written by recursive calls and by
+\proc{Propagate}, sit at positions $m$ and above. If the call returns
+\proc{Failure} at the memo test, it has written nothing. Otherwise it returns
+through \proc{Fail}, which runs \proc{Undo}$(m)$ and so resets exactly the
+later cells to $0$. Since \proc{Write} is only applied to empty cells,
+resetting them to $0$ restores the values they had on entry. Given cells are
+never on the trail, so they are untouched.
+\end{proof}
+
+\subsection{Lemmas}
+
+\begin{lemma}\label{lem:local}
+Suppose a complete board in $\{1,2\}^{n \times n}$ was produced using only
+locally legal writes. Then it has no three equal consecutive symbols in any
+row or column, every row and column contains exactly $n/2$ of each symbol, and
+every pair in $E$ and in $X$ is satisfied.
+\end{lemma}
+
+\begin{proof}[Proof sketch]
+Balance and the pairs in $E$ and $X$ are tested against the current counts
+and the filled neighbors at every write. Since no symbol ever exceeds $n/2$
+in a line and the line ends up full, each symbol appears exactly $n/2$ times.
+A triple of equal consecutive symbols sums to $3$ or $6$, and the window test
+at the last of its three cells to be written rejects that write. So a full
+board on which every write passed the tests satisfies all of the output
+constraints.
+\end{proof}
+
+\begin{lemma}\label{lem:prop}
+If \proc{Propagate} writes a forced value $v$ at a cell $u$, then every
+valid completion of the board as it stood before that write also has $v$ at
+$u$. If \proc{Propagate} returns false, then no valid completion exists.
+\end{lemma}
+
+\begin{proof}
+A forced write happens only when $D(u) = \{v\}$, which means the other value
+is already locally illegal at $u$. Any completion must put a locally legal
+value at $u$, so it puts $v$ there. If $D(u)$ is empty, no value can be placed
+at $u$ at all, so the partial board cannot be completed.
+\end{proof}
+
+\begin{lemma}\label{lem:distinct}
+Any two distinct calls of \proc{Search} begin from distinct boards. Hence,
+apart from hash collisions, the test $h \in F$ never succeeds.
+\end{lemma}
+
+\begin{proof}
+Take two distinct calls $P$ and $Q$. Suppose first that $P$ is an ancestor of
+$Q$ in the recursion. Then $Q$ starts after at least one more write, namely
+the guess leading toward $Q$, that has not been undone, so the board of $Q$
+has strictly more filled cells than the board of $P$.
+
+Otherwise let $R$ be the deepest common ancestor of $P$ and $Q$. The two calls
+descend from different guesses made by $R$ at the same cell $u$, one with
+$g[u] = 1$ and the other with $g[u] = 2$. Inside each branch $u$ stays filled,
+because it is erased only when that branch has failed and returned. So the two
+boards differ at $u$.
+
+Every call therefore starts from a board that no earlier call started from. A
+fingerprint enters $F$ only for a board that some earlier call started from,
+so a later call can match it only through a hash collision.
+\end{proof}
+
+\subsection{Soundness and completeness}
+
+\begin{theorem}[Soundness]\label{thm:sound}
+If \proc{Search} returns \proc{Success}, then $g$ is a feasible output. It
+is complete, it agrees with the input on the given cells, and it satisfies
+every output constraint.
+\end{theorem}
+
+\begin{proof}
+The board is complete because \proc{Success} is returned only when no cell
+is $0$. It agrees with the given cells by~\ref{inv:givens}. Every write was
+locally legal by~\ref{inv:legal}, so Lemma~\ref{lem:local} applies.
+\end{proof}
+
+\begin{theorem}[Completeness]\label{thm:complete}
+If the input has exactly one solution $\sigma$, then \proc{SolveTango}
+returns $\sigma$, with any combination of the three flags, ignoring hash
+collisions.
+\end{theorem}
+
+\begin{proof}
+Call a board $\sigma$-consistent if every filled cell agrees with $\sigma$. We
+show by induction on the number of empty cells that a call of \proc{Search}
+on a $\sigma$-consistent board returns \proc{Success} with $g = \sigma$.
+\begin{enumerate}
+  \item By Lemma~\ref{lem:distinct}, $h \notin F$, so the call continues past
+        the memo test.
+  \item The board extends to $\sigma$, so it has a completion, and by
+        Lemma~\ref{lem:prop} \proc{Propagate} cannot return false and every
+        forced write agrees with $\sigma$. The board stays
+        $\sigma$-consistent.
+  \item If no cell is empty, the board equals $\sigma$ and the call returns
+        \proc{Success}.
+  \item Otherwise the call picks an empty cell $u$. The MRV rule only affects
+        which cell this is. Writing $\sigma(u)$ gives a board that is part of
+        $\sigma$, which breaks no rule because $\sigma$ breaks none, so
+        $\sigma(u) \in D(u)$.
+  \item Suppose a value is tried before $\sigma(u)$. If its recursive call
+        returns \proc{Success}, the board is valid by
+        Theorem~\ref{thm:sound}, so by uniqueness it is $\sigma$. If it
+        returns \proc{Failure}, then by~\ref{inv:restore} the recursive call
+        restored the board it started from, and \proc{Undo}$(m')$ then erases
+        the guess itself. So $g$ is again exactly the $\sigma$-consistent
+        board from before the guess, with no forced writes left over.
+  \item When $\sigma(u)$ is tried, \proc{Write}$(u, \sigma(u))$ produces a
+        $\sigma$-consistent board with one fewer empty cell, so by induction
+        the recursive call returns \proc{Success} with $g = \sigma$.
+\end{enumerate}
+The initial board contains only given cells, which agree with $\sigma$, so it
+is $\sigma$-consistent and the top-level call returns $\sigma$.
+\end{proof}
+
+Step 5 is where the trail is essential. If forced writes were not erased, the
+board after a failed guess could disagree with $\sigma$, and the induction
+would break.
+
+\begin{corollary}
+The MRV rule and propagation do not affect correctness. They reduce the
+number of backtracks, assignments and checks, but on an input with exactly
+one solution they return the same board as plain backtracking. Memoization
+does not affect correctness either, and by Lemma~\ref{lem:distinct} it never
+removes a search call, so it adds only $O(1)$ work per call.
+\end{corollary}
+
+\section{Running time}
+
+Recall that $N = n^2$ and that every cell has at most two candidate values.
+The input has $O(n^2)$ cells and at most $2n(n-1)$ borders, so $E$ and $X$
+have size $O(n^2)$.
+
+\subsection{Cost of one legality test}
+
+With incremental row and column counts and adjacency lists for $E \cup X$,
+testing one value at one cell takes
+\[
+  T_{\mathrm{legal}} = O\bigl(1 + \deg(u)\bigr).
+\]
+A cell has at most four neighbors, so this is $O(1)$.
+
+\subsection{Cost of propagation}
+
+At most $N$ forced writes can occur between two guesses, and each one adds the
+$O(n)$ empty cells of its row and column to the queue. A coarse bound is
+therefore
+\[
+  T_{\mathrm{prop}} = O(N \cdot n) = O(n^3).
+\]
+
+\subsection{Cost of choosing a cell}
+
+Finding the empty cell with the smallest $|D(u)|$ by scanning the board takes
+\[
+  T_{\mathrm{MRV}} = O(N)
+\]
+at each decision node.
+
+\subsection{Worst-case size of the search tree}
+
+If pruning does not help, the decision tree has $O(2^N)$ nodes. Even with the
+MRV rule and propagation turned on, the worst-case bound stays exponential:
+\[
+  T_{\mathrm{worst}}(n) = O\bigl(2^N (N + n^3)\bigr) = O\bigl(n^3\, 2^{n^2}\bigr).
+\]
+This is what one expects from an exact solver for a constraint satisfaction
+problem on an $n \times n$ grid.
+
+\subsection{Effect of the three additions}
+
+Propagation can fill many cells without branching. If $k$ is the largest
+number of guesses made along any one path of the search, then the number of
+decision nodes explored is $O(2^k)$, and on puzzles where propagation resolves
+most cells $k$ is much smaller than $N$. The MRV rule is meant to reduce the
+number of dead ends explored. The trail adds $O(1)$ work per write and $O(N)$
+memory, and undoing writes costs nothing extra asymptotically, because each
+write is removed at most once. Memoization adds $O(1)$ work per write, undo
+and lookup, and stores one fingerprint per failed call. By
+Lemma~\ref{lem:distinct} it never removes a call, so the node count with and
+without memoization is identical.
+
+\section{A remark on difficulty}
+
+Completing a binary grid under the same balance and no-three rules, the puzzle
+known as Takuzu or Binairo, is NP-complete for general
+$n$.\footnote{M.~De Biasi, ``Binary Puzzle is NP-Complete,'' 2012.} Tango
+differs from it in two ways. It adds the signs in $E$ and $X$, and it drops
+Takuzu's rule that no two rows, and no two columns, may be identical. Adding
+signs cannot make the general problem easier, because an instance with no
+signs is still an instance of Tango. The known reduction may depend on the
+rule that Tango drops, however, so we do not claim that the result carries
+over. We conjecture that Tango is NP-complete as well. If so, an exponential
+worst case is unavoidable for any exact algorithm unless
+$\mathrm{P} = \mathrm{NP}$.
+
+\end{document}

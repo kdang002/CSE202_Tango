@@ -1,7 +1,7 @@
 # Solstice — Tango Solver Lab
 
 Interactive lab for LinkedIn-style **Tango** puzzles (sun / moon grids).  
-Solve boards from **4×4 to 12×12**, and compare search strategies as size grows.
+Play on the Puzzle tab (**4×4 to 12×12**), and use Scaling to compare search strategies through **20×20**.
 
 ## Requirements
 
@@ -44,8 +44,8 @@ npm run dev
 
 ## What you get
 
-- **Puzzle** tab — generate / edit a board, solve it, see four solver setups side by side  
-- **Scaling** tab — run the same four setups on many board sizes and chart the cost  
+- **Puzzle** tab — generate / edit a board (size buttons 4×4–12×12), solve it, see four solver setups side by side  
+- **Scaling** tab — run the same four setups on many board sizes (up to **20×20**, up to 20 puzzles per size, time limits up to **1 minute**) and chart the cost  
 
 | Setup | Idea |
 | --- | --- |
@@ -62,6 +62,8 @@ npm run bench     # terminal scaling table
 npm run build     # production build
 npm run start     # serve production build (after build)
 ```
+
+`npm run bench -- --max 20` runs the CLI sweep through 20×20.
 
 ## Project layout (short)
 

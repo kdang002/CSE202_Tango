@@ -78,6 +78,6 @@ describe("generatePuzzle", () => {
 
   it("rejects odd or out-of-range sizes", () => {
     assert.throws(() => generatePuzzle(7, { seed: 1 }));
-    assert.throws(() => generatePuzzle(14, { seed: 1 }));
+    assert.throws(() => generatePuzzle(22, { seed: 1 }));
   });
 });

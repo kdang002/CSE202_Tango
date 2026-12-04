@@ -1,6 +1,6 @@
 import { benchPuzzle, runScaling } from "./bench";
 import { generatePuzzle } from "./generate";
-import { solvePuzzle } from "./solver";
+import { isBoardCompleteAndValid, solvePuzzle } from "./solver";
 import type { WorkerRequest, WorkerResponse } from "./worker-protocol";
 
 const post = (msg: WorkerResponse) => self.postMessage(msg);
@@ -19,6 +19,17 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
       case "solve": {
         const primary = solvePuzzle(req.puzzle, { recordSteps: true, ...req.limits });
+        if (
+          primary.stats.solved &&
+          !isBoardCompleteAndValid(primary.board, req.puzzle.size, req.puzzle.edges)
+        ) {
+          post({
+            id: req.id,
+            type: "error",
+            message: "Solver returned an invalid board — the result was rejected.",
+          });
+          break;
+        }
         const runs = benchPuzzle(req.puzzle, req.limits);
         post({ id: req.id, type: "solved", primary, runs });
         break;

@@ -23,8 +23,11 @@ import { randomSeed } from "@/lib/tango/rng";
 import { formatCount, formatMs } from "@/lib/format";
 import { cn } from "cn";
 
-const TIME_LIMITS = [500, 2_000, 5_000];
-const NODE_LIMIT = 5_000_000;
+const TIME_LIMITS = [2_000, 5_000, 10_000, 20_000, 60_000];
+/** High enough that a 1-minute wall-clock limit is what stops weak configs, not the node cap. */
+const NODE_LIMIT = 200_000_000;
+/** Casual default; slider can go up to MAX_SIZE (20). */
+const DEFAULT_MAX_SIZE = 12;
 
 const chartConfig = {
   full: { label: "Full stack", color: "oklch(0.72 0.14 75)" },
@@ -73,7 +76,7 @@ function sliderValue(v: number | readonly number[]): number {
 
 export function ScalingLab() {
   const worker = useSolverWorker();
-  const [maxSize, setMaxSize] = useState(MAX_SIZE);
+  const [maxSize, setMaxSize] = useState(DEFAULT_MAX_SIZE);
   const [trials, setTrials] = useState(5);
   const [edgeDensity, setEdgeDensity] = useState(0.25);
   const [timeLimitMs, setTimeLimitMs] = useState(2_000);
@@ -183,7 +186,7 @@ export function ScalingLab() {
             label="Puzzles per size"
             display={String(trials)}
             min={1}
-            max={10}
+            max={20}
             step={1}
             value={trials}
             onChange={setTrials}

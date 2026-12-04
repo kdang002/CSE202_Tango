@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Dices, Loader2, Play, RotateCcw, Zap } from "lucide-react";
+import { Dices, Loader2, Play, RotateCcw, ShieldCheck, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Label } from "@/components/ui/label";
@@ -12,11 +12,17 @@ import { BENCH_CONFIGS, type BenchRun } from "@/lib/tango/bench";
 import { SIZE_OPTIONS } from "@/lib/tango/generate";
 import { SAMPLE_PUZZLES, blankPuzzle } from "@/lib/tango/puzzles";
 import { randomSeed } from "@/lib/tango/rng";
+import {
+  BOARD_CHECK_MESSAGES,
+  validateBoard,
+  type BoardCheckResult,
+} from "@/lib/tango/validate";
 import type { CellValue, EdgeConstraint, Puzzle } from "@/lib/tango/types";
 import { formatCount, formatMs, plural } from "@/lib/format";
 import { cn } from "cn";
 
 const SOLVE_LIMITS = { nodeLimit: 5_000_000, timeLimitMs: 3_000 };
+const FEEDBACK_MS = 1100;
 
 type Mode = "cells" | "edges";
 type Busy = "generate" | "solve" | null;
@@ -54,11 +60,38 @@ export function PuzzleLab() {
   const [runs, setRuns] = useState<BenchRun[]>([]);
   const [busy, setBusy] = useState<Busy>(null);
   const [animating, setAnimating] = useState(false);
+  const [feedback, setFeedback] = useState<BoardCheckResult | null>(null);
   const animRef = useRef<number | null>(null);
+  const feedbackRef = useRef<number | null>(null);
 
   const locked = useMemo(() => puzzle.givens.map((v) => v !== EMPTY), [puzzle]);
 
-  useEffect(() => () => stopAnimation(), []);
+  useEffect(
+    () => () => {
+      stopAnimation();
+      clearFeedbackTimer();
+    },
+    [],
+  );
+
+  function clearFeedbackTimer() {
+    if (feedbackRef.current) window.clearTimeout(feedbackRef.current);
+    feedbackRef.current = null;
+  }
+
+  function showFeedback(result: BoardCheckResult) {
+    clearFeedbackTimer();
+    setFeedback(result);
+    feedbackRef.current = window.setTimeout(() => {
+      setFeedback(null);
+      feedbackRef.current = null;
+    }, FEEDBACK_MS);
+  }
+
+  function clearFeedback() {
+    clearFeedbackTimer();
+    setFeedback(null);
+  }
 
   function stopAnimation() {
     if (animRef.current) window.clearTimeout(animRef.current);
@@ -68,6 +101,7 @@ export function PuzzleLab() {
 
   function load(next: Puzzle, nextSeed: number | null = null) {
     stopAnimation();
+    clearFeedback();
     setPuzzle(next);
     setBoard(next.givens.slice());
     setEdges(next.edges.map((e) => ({ ...e })));
@@ -81,6 +115,7 @@ export function PuzzleLab() {
 
   function generate(size: number, nextSeed = randomSeed()) {
     stopAnimation();
+    clearFeedback();
     setBusy("generate");
     setError(null);
     setStatus(`Building a ${size}×${size} puzzle with exactly one solution…`);
@@ -96,8 +131,21 @@ export function PuzzleLab() {
     });
   }
 
+  function verifyAndPresent(solution: CellValue[], size: number, edgeList: EdgeConstraint[]) {
+    const result = validateBoard(solution, size, edgeList);
+    showFeedback(result);
+    if (result !== "valid") {
+      setError("Solver returned an invalid board — the result was rejected.");
+      setStatus("Solve finished, but verification failed.");
+      return false;
+    }
+    setError(null);
+    return true;
+  }
+
   function solve(animate: boolean) {
     stopAnimation();
+    clearFeedback();
     const emptyCount = board.filter((c) => c === EMPTY).length;
     const start = emptyCount === 0 ? puzzle.givens.slice() : board.slice();
     const startPuzzle: Puzzle = { ...puzzle, givens: start, edges };
@@ -111,6 +159,7 @@ export function PuzzleLab() {
       setBusy(null);
       if (msg.type === "error") {
         setError(msg.message);
+        showFeedback("invalid");
         return;
       }
       if (msg.type !== "solved") return;
@@ -129,13 +178,19 @@ export function PuzzleLab() {
         );
         return;
       }
-      setStatus(
-        `Solved: ${plural(s.nodes, "node")}, ${plural(s.guesses, "guess")}, ${formatCount(s.forcedPlacements)} forced, ${formatMs(s.elapsedMs)}.`,
-      );
+
+      const finishVerified = () => {
+        if (!verifyAndPresent(primary.board, puzzle.size, edges)) return;
+        setStatus(
+          `Solved and verified: ${plural(s.nodes, "node")}, ${plural(s.guesses, "guess")}, ${formatCount(s.forcedPlacements)} forced, ${formatMs(s.elapsedMs)}.`,
+        );
+      };
+
       const sequence = primary.steps.filter((step) => step.kind !== "given");
       if (!animate || sequence.length === 0) {
         setBoard(primary.board);
         setHighlight(null);
+        finishVerified();
         return;
       }
       const working = start.slice();
@@ -147,6 +202,7 @@ export function PuzzleLab() {
           setBoard(primary.board);
           setHighlight(null);
           setAnimating(false);
+          finishVerified();
           return;
         }
         const step = sequence[frame++]!;
@@ -159,6 +215,14 @@ export function PuzzleLab() {
     });
   }
 
+  function checkBoard() {
+    clearFeedback();
+    setError(null);
+    const result = validateBoard(board, puzzle.size, edges);
+    showFeedback(result);
+    setStatus(BOARD_CHECK_MESSAGES[result]);
+  }
+
   function cancel() {
     worker.cancel();
     setBusy(null);
@@ -167,10 +231,12 @@ export function PuzzleLab() {
 
   function reset() {
     stopAnimation();
+    clearFeedback();
     setBoard(puzzle.givens.slice());
     setEdges(puzzle.edges.map((e) => ({ ...e })));
     setHighlight(null);
     setRuns([]);
+    setError(null);
     setStatus("Back to the starting cells.");
   }
 
@@ -237,7 +303,15 @@ export function PuzzleLab() {
           </div>
         </div>
 
-        <div className="relative">
+        <div
+          className={cn(
+            "relative",
+            feedback && "board-feedback",
+            feedback === "incomplete" && "board-feedback-incomplete",
+            feedback === "valid" && "board-feedback-valid",
+            feedback === "invalid" && "board-feedback-invalid",
+          )}
+        >
           <TangoBoard
             size={puzzle.size}
             board={board}
@@ -249,11 +323,15 @@ export function PuzzleLab() {
               disabled || mode !== "cells"
                 ? undefined
                 : (i) => {
+                    clearFeedback();
+                    setError(null);
                     setBoard((prev) => prev.map((v, j) => (j === i ? cycleCell(v) : v)));
                     setRuns([]);
                   }
             }
             onEdgeClick={(a, b) => {
+              clearFeedback();
+              setError(null);
               setEdges((prev) => cycleEdge(prev, a, b));
               setRuns([]);
             }}
@@ -274,6 +352,10 @@ export function PuzzleLab() {
           <Button variant="secondary" onClick={() => solve(false)} disabled={disabled}>
             <Zap data-icon="inline-start" />
             Solve instantly
+          </Button>
+          <Button variant="outline" onClick={checkBoard} disabled={disabled}>
+            <ShieldCheck data-icon="inline-start" />
+            Check
           </Button>
           <Button variant="outline" onClick={reset} disabled={busy !== null}>
             <RotateCcw data-icon="inline-start" />
