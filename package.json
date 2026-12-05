@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "next dev --port 43123",
     "build": "next build",
+    "build:pages": "cross-env GITHUB_PAGES=true next build",
     "start": "next start --port 43123",
     "lint": "eslint",
     "test": "tsx --test src/lib/tango/*.test.ts",
@@ -30,6 +31,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "cross-env": "^10.1.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",

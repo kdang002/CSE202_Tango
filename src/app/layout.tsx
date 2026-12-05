@@ -18,7 +18,11 @@ export const metadata: Metadata = {
     "Solve LinkedIn Tango with backtracking, heuristics, pruning, and memoization.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
     <html
       lang="en"

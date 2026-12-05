@@ -54,13 +54,28 @@ npm run dev
 | Prune, no memo | Also fill forced cells |
 | Full stack | All of the above + remember failed boards |
 
+## Deploy (GitHub Pages)
+
+The app is a static export. On push to `main`, GitHub Actions builds `out/` and deploys it.
+
+1. In the repo: **Settings → Pages → Source → GitHub Actions**
+2. Push to `main` (or run the **Deploy to GitHub Pages** workflow manually)
+3. Open **https://kdang002.github.io/CSE202_Tango/**
+
+Local Pages-style build:
+
+```bash
+npm run build:pages
+```
+
 ## Other commands
 
 ```bash
 npm test          # solver tests
 npm run bench     # terminal scaling table
-npm run build     # production build
-npm run start     # serve production build (after build)
+npm run build     # static export (no /repo base path)
+npm run build:pages  # static export with /CSE202_Tango base path
+npm run start     # not used for Pages (static host only)
 ```
 
 `npm run bench -- --max 20` runs the CLI sweep through 20×20.
